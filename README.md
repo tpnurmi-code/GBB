@@ -42,7 +42,8 @@ Current implementation:
 > In matched-generator tests, synthetic data are generated with the same
 > mechanistic equations used by the inverse model. These tests ask whether
 > the intended parameters are identifiable when the model assumptions are
-> correct.
+> correct. Note that this progress is currently implemented only locally.
+> GitHub commit will comence when the matched generator tests are finished.
 
 - [x] Effective-timescale (`tau`) recovery across random seeds
 - [x] `tau` intervention tests showing that the recovered spatial pattern
