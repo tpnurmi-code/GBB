@@ -21,6 +21,8 @@ For further description, see the [short research plan](https://github.com/tpnurm
 
 **GBB is an active research prototype (v0.1.0).**
 
+![GBB architecture](https://github.com/tpnurmi-code/GBB/blob/main/figures/GBB_architecture.png)
+
 ## Current implementation:
 
 ### Validation checklist
