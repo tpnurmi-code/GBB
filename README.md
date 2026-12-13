@@ -15,7 +15,7 @@ This approach could provide novel architectural structures and learning algorith
 ### 3. Transparent model design 
 The whole architecture is designed to be transparent and therefore function as a "laboratory" where different design choices can be tested.  
   
-For further description, see the [short research plan](https://github.com/tpnurmi-code/GBB/blob/main/docs/GBB_Research_Plan_short.pdf) or the [long research plan](https://github.com/tpnurmi-code/GBB/blob/main/docs/GBB_Research_Plan_long.pdf) for the project.
+For further description, see the [short research plan](https://github.com/tpnurmi-code/GBB/blob/main/docs/GBB_Research_Plan_short.pdf) or the [long research plan](https://github.com/tpnurmi-code/GBB/blob/main/docs/GBB_Research_Plan_Long.pdf) for the project.
 
 ### 4. Project status
 
