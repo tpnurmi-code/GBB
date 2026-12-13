@@ -124,7 +124,9 @@ The third component corresponds to connectivity between different neural populat
 ## Outputs
 
 After training, the GBB model can export spatial parameter maps projected onto a group-brain template. These maps may include candidate measures of local timescale, connectivity strength, interaction complexity, tuning specificity, or other interpretable model-derived quantities.
-
+For submillimeter laminar fMRI, GBB will primarily operate in subject-native cortical space. Group-level parameter maps will be constructed through anatomical, functional and laminar alignment of neural populations rather than assuming direct correspondence of individual cortical columns across participants.
+Cross-subject correspondence will be estimated using anatomical location, normalized cortical depth and independent functional/topographic characteristics. 
+Node-wise rather than voxel-wise comparissons will be utilized as a constrained assignment problem, using methods such as the Hungarian algorithm for one-to-one matching or regularized optimal transport when probabilistic correspondence is preferable.
 The purpose of these maps is not to claim direct access to hidden neural mechanisms, but to generate biologically testable hypotheses from indirect neuroimaging data.
 
 ## Validation philosophy
