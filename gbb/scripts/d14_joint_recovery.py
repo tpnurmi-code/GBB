@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import argparse
-import math
 import json
+import math
 from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
 import torch
 
-from gbb.scripts.d14_anneal import Anneal
 from gbb.analysis.d13_rbf_metrics import (
     d13_metrics,
     functions_from_coefficients,
@@ -27,7 +26,7 @@ from gbb.scripts.d9_generator_matched_drive import (
     split_runs,
     stack_runs,
 )
-
+from gbb.scripts.d14_anneal import Anneal
 
 PATCH_MARKER = "D14_CONVERGENCE_CONTROL_V2"
 
