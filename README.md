@@ -69,7 +69,7 @@ For further description, see the [short research plan](https://github.com/tpnurm
   - [x] zero-function null control
 - [~] Joint recovery of `tau` + intrinsic drive + nonlinear interactions (D14)
   - [x] generator-to-GBB oracle parity
-  - [~] multi-seed latent positive recovery
+  - [X] multi-seed latent positive recovery
   - [ ] convergence-controlled confirmatory runs
   - [ ] noiseless-CBV joint recovery
   - [ ] network-null, drive-null, and flat-`tau` substitution controls
@@ -77,6 +77,11 @@ For further description, see the [short research plan](https://github.com/tpnurm
 > D12-D14 currently validate explicit linear and anchored Gaussian-RBF
 > interaction modules inside the GBB/CfC architecture. They do not yet
 > establish full identifiability of the unrestricted production FastKAN head.
+
+>Joint mechanistic recovery (D14). Across five independent optimization initializations, 
+>GBB simultaneously recovered node-specific effective timescales, intrinsic drives and nonlinear directed interaction functions from synthetic latent neural trajectories under matched-generator conditions. 
+>All five runs satisfied the predefined recovery criteria, achieving perfect interaction ranking (AUROC and AUPRC = 1.0) and interaction orientation accuracy. 
+>Validation under indirect haemodynamic observations is ongoing.
 
 #### Non-matched / model-mismatch validation
 
