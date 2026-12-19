@@ -120,9 +120,9 @@ def _build_datasets_and_loaders(
 ):
     all_runs = get_subject_files(config.DATA_DIR, num_runs=int(config.NUM_RUNS))
     train_runs, test_runs = _split_runs_by_subject(
-        all_runs,
-        train_fraction=float(config.TRAIN_SET_SIZE),
-        seed=int(config.SEED),
+       all_runs,
+       train_fraction=float(config.TRAIN_SET_SIZE),
+       seed=int(config.SPLIT_SEED),
     )
     if rank == 0:
         print(f"Training on {len(train_runs)} runs; validating on {len(test_runs)} runs.")
@@ -267,7 +267,11 @@ def main() -> None:
             print(f"Starting {config.MODEL_TYPE} training on {device}; log={log_path}")
 
         best_correlation = float("-inf")
-        epochs_without_improvement = 0
+        best_loss = float("inf")
+
+        epochs_without_loss_improvement = 0
+        epochs_without_correlation_improvement = 0
+
         final_node_values = None
         started = time.time()
         progress = tqdm(
@@ -344,29 +348,64 @@ def main() -> None:
                     test_loss,
                     results_dir / "checkpoint_latest.pth",
                 )
+                validation_step = max(1, int(config.VALIDATE_EVERY_EPOCHS),)
+
+                # ------------------------------------------------------------
+                # Best LOSS checkpoint
+                # ------------------------------------------------------------
+                if test_loss < best_loss:
+                    best_loss = test_loss
+                    epochs_without_loss_improvement = 0
+
+                    save_checkpoint(model, optimizer, epoch, test_loss, results_dir / "checkpoint_best_loss.pth",)
+
+                else:
+                    epochs_without_loss_improvement += (validation_step)
+
+
+                # ------------------------------------------------------------
+                # Best CORRELATION checkpoint
+                # ------------------------------------------------------------
                 if test_correlation > best_correlation:
                     best_correlation = test_correlation
-                    epochs_without_improvement = 0
-                    save_checkpoint(
-                        model,
-                        optimizer,
-                        epoch,
-                        test_loss,
-                        results_dir / "checkpoint_best.pth",
-                    )
+                    epochs_without_correlation_improvement = 0
+                    save_checkpoint(model, optimizer, epoch, test_loss, results_dir / "checkpoint_best.pth",)
+                    save_checkpoint(model, optimizer, epoch, test_loss, results_dir / "checkpoint_best_correlation.pth",)
                 else:
-                    epochs_without_improvement += max(1, int(config.VALIDATE_EVERY_EPOCHS))
+                    epochs_without_correlation_improvement += (validation_step)
+
+            mode = str(config.EARLY_STOPPING_MODE).lower()
+            patience = int(config.PATIENCE)
+
+            if mode == "off":
+                should_stop = False
+            elif mode == "loss":
+                should_stop = (
+                    epochs_without_loss_improvement >= patience
+                )
+            elif mode == "correlation":
+                should_stop = (
+                    epochs_without_correlation_improvement >= patience
+            )
+            elif mode == "loss_and_correlation":
+                should_stop = (
+                    epochs_without_loss_improvement >= patience
+                    and
+                    epochs_without_correlation_improvement >= patience
+            )
+            else:
+                raise ValueError("Unknown early stopping mode: " f"{config.EARLY_STOPPING_MODE}")
 
             # All ranks must take the same early-stopping branch.
-            stop_tensor = torch.tensor(
-                int(epochs_without_improvement >= int(config.PATIENCE)),
-                device=device,
-            )
+            stop_tensor = torch.tensor(int(should_stop), device=device,)
+
             if world_size > 1:
-                torch.distributed.broadcast(stop_tensor, src=0)
+                torch.distributed.broadcast(stop_tensor, src=0,)
+
+
             if bool(stop_tensor.item()):
                 if is_master:
-                    print(f"Early stopping at epoch {epoch}.")
+                    print("Early stopping at " f"epoch {epoch} " f"(mode={mode}).")
                 break
 
         final_loss, final_corr, final_iso, final_contribution, final_node_values = validate(

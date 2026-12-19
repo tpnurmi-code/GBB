@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 ResponseKind = Literal["bold", "cbv"]
-
+ObservationNormalization = Literal["per_node_zscore", "none",]
 
 @dataclass(slots=True)
 class SyntheticFMRIConfig:
@@ -56,8 +56,17 @@ class SyntheticFMRIConfig:
     min_velocity_mm_s: float = 250.0
     max_velocity_mm_s: float = 1800.0
 
+    #Network parameters
+    network_strength_scale: float = 1.0
+    hemodynamic_heterogeneity_scale: float = 1.0
+
+    # Optional externally specified mechanistic ground-truth profile.
+    # When None, the original procedural generator is used unchanged.
+    ground_truth_profile: Path | None = None
+
     # Neural and measurement noise
     neural_noise_sd: float = 0.08
+    initial_state_sd: float = 0.03
     temporal_ar: float = 0.55
     spatial_noise_scale_mm: float = 32.0
     measurement_noise_sd: float = 0.45
@@ -88,6 +97,17 @@ class SyntheticFMRIConfig:
     layer_order: dict[str, int] = field(
         default_factory=lambda: {"deep": 0, "middle": 1, "superficial": 2}
     )
+
+    # Observation normalization.
+    #
+    # "per_node_zscore":
+    #     Legacy synthetic benchmark. Each node is independently
+    #     centered and scaled after haemodynamic convolution.
+    #
+    # "none":
+    #     Preserve absolute node baselines and amplitudes so tonic
+    #     intrinsic-drive/set-point information remains observable.
+    observation_normalization: ObservationNormalization = ("per_node_zscore")
 
     @property
     def num_nodes(self) -> int:
@@ -135,10 +155,22 @@ class SyntheticFMRIConfig:
             raise ValueError("raw_stimulus_sampling_rate * tr must be at least one")
         if set(self.cortical_layers) != set(self.layer_order):
             raise ValueError("layer_order must define every cortical layer exactly once")
+        if self.network_strength_scale < 0:
+            raise ValueError("network_strength_scale must be >= 0")
+        if self.initial_state_sd < 0:
+            raise ValueError("initial_state_sd must be >= 0")
+        if self.hemodynamic_heterogeneity_scale < 0:
+            raise ValueError("hemodynamic_heterogeneity_scale must be >= 0")
+        if self.observation_normalization not in {"per_node_zscore", "none",}:
+            raise ValueError("observation_normalization must be " "'per_node_zscore' or 'none'")
 
     def to_dict(self) -> dict[str, object]:
         payload = asdict(self)
         payload["output_dir"] = str(self.output_dir)
+
+        if self.ground_truth_profile is not None:
+            payload["ground_truth_profile"] = str(self.ground_truth_profile)
+
         return payload
 
     @classmethod

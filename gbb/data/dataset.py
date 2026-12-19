@@ -168,12 +168,7 @@ class NiftiLaminarDataset(Dataset):
             if "fmri" not in item:
                 raise KeyError("Each run entry must contain an 'fmri' path")
 
-            fmri_data = load_fmri_run(
-                fmri_path=Path(item["fmri"]),
-                masker=self.masker,
-                parcellation_img=self.parcellation_img,
-                expected_nodes=self.num_nodes,
-            )
+            fmri_data = load_fmri_run(fmri_path=Path(item["fmri"]), masker=self.masker, parcellation_img=self.parcellation_img, expected_nodes=self.num_nodes, normalization=str(config.FMRI_NORMALIZATION),)
             run_length = int(fmri_data.shape[0])
             stimulus = self.stimulus_loader.load(
                 item,
