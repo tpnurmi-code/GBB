@@ -17,6 +17,7 @@ def load_fmri_run(
     masker: NiftiLabelsMasker,
     parcellation_img: nib.spatialimages.SpatialImage,
     expected_nodes: int,
+    normalization: str = "per_node_zscore",
 ) -> np.ndarray:
     """Load one fMRI run and return finite node-wise z-scored time series."""
     if expected_nodes <= 0:
@@ -48,21 +49,36 @@ def load_fmri_run(
             f"Extracted fMRI data from {fmri_path} contains {bad_count} non-finite values"
         )
 
-    node_std = np.std(fmri_data, axis=0)
+    node_std = np.std(fmri_data,axis=0,)
+
     constant_nodes = np.flatnonzero(node_std <= 1e-8)
+
     if constant_nodes.size:
-        raise ValueError(
-            f"Extracted fMRI data from {fmri_path} contains "
-            f"{constant_nodes.size} constant or near-constant nodes. "
-            "First affected node indices: "
-            f"{constant_nodes[:10].tolist()}"
-        )
+        raise ValueError(f"Extracted fMRI data from {fmri_path} contains " f"{constant_nodes.size} constant or near-constant nodes. " "First affected node indices: " f"{constant_nodes[:10].tolist()}")
 
-    standardized = np.asarray(
-        zscore(fmri_data, axis=0),
-        dtype=np.float32,
-    )
-    if not np.all(np.isfinite(standardized)):
-        raise RuntimeError(f"Z-scoring produced non-finite values for {fmri_path}")
+    mode = str(normalization).lower()
 
-    return standardized
+    if mode == "per_node_zscore":
+        normalized = np.asarray(zscore(fmri_data, axis=0,), dtype=np.float32,)
+    elif mode == "global_zscore":
+        # One shared affine transformation for the
+        # whole run. Between-node mean/amplitude
+        # differences are therefore preserved.
+        global_mean = float(fmri_data.mean())
+
+        global_std = float(fmri_data.std())
+
+        if global_std <= 1e-8:
+            raise ValueError(f"Extracted fMRI data from {fmri_path} " "has near-zero global variance.")
+
+        normalized = np.asarray((fmri_data - global_mean) / global_std, dtype=np.float32,)
+    elif mode == "none":
+        normalized = np.asarray(fmri_data, dtype=np.float32,)
+    else:
+        raise ValueError("normalization must be " "'per_node_zscore', " "'global_zscore', or 'none'; " f"got {normalization!r}")
+
+
+    if not np.all(np.isfinite(normalized)):
+        raise RuntimeError("fMRI normalization produced " f"non-finite values for {fmri_path}")
+
+    return normalized

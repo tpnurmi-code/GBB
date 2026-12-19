@@ -12,6 +12,13 @@ import torch
 from gbb.config import cfg
 
 SEED = cfg.experiment.seed
+
+SPLIT_SEED = (
+    cfg.experiment.seed
+    if cfg.experiment.split_seed is None
+    else cfg.experiment.split_seed
+)
+
 SUPER_COMPUTER_TRAINING = cfg.experiment.super_computer_training
 DEMONSTRATION = cfg.experiment.demonstration
 MODEL_TYPE = cfg.experiment.model_type
@@ -28,6 +35,7 @@ DETREND = cfg.masker.detrend
 LOW_PASS = cfg.masker.low_pass
 HIGH_PASS = cfg.masker.high_pass
 COLUMNAR_MASK_POLICY = cfg.masker.columnar_mask_policy
+FMRI_NORMALIZATION = (cfg.masker.fmri_normalization)
 
 REQUIRED_TRIAL_TYPE = cfg.stimulus.required_trial_type
 
@@ -55,6 +63,7 @@ RAW_SAMPLING_RATE = cfg.stimulus.raw_sampling_rate
 USE_HEMODYNAMIC_HEAD = cfg.hemodynamics.use_head
 HEMO_KERNEL_SIZE = cfg.hemodynamics.kernel_size
 HEMO_INIT = cfg.hemodynamics.init
+HEMO_NODE_SPECIFIC_GAIN_BIAS = (cfg.hemodynamics.node_specific_gain_bias)
 
 TRAIN_SET_SIZE = cfg.dataloader.train_set_size
 NUM_RUNS = cfg.dataloader.num_runs
@@ -83,6 +92,7 @@ ALWAYS_VALIDATE_FINAL = cfg.training.always_validate_final
 MASKOUT_TIMESERIES = cfg.training.maskout_timeseries
 MASKOUT_LENGTH = cfg.training.maskout_length
 DROPOUT = cfg.training.dropout
+EARLY_STOPPING_MODE = (cfg.training.early_stopping_mode)
 
 FEAT_EXT_HIDDEN = cfg.feature_extractor.hidden_dim
 FEAT_EXT_DROPOUT = cfg.feature_extractor.dropout
@@ -93,6 +103,14 @@ TRANSFORMER_LAYERS = cfg.feature_extractor.transformer_layers
 MLP_LAYERS = cfg.feature_extractor.mlp_layers
 LOCAL_ATTENTION_RADIUS = cfg.feature_extractor.local_attention_radius
 
+GRAPH_MODE = str(cfg.graph.graph_mode).lower()
+EXPLICIT_LINEAR_INIT_SCALE = (cfg.graph.explicit_linear_init_scale)
+EXPLICIT_RBF_NUM_BASIS = (cfg.graph.explicit_rbf_num_basis)
+EXPLICIT_RBF_GRID_MIN = (cfg.graph.explicit_rbf_grid_min)
+EXPLICIT_RBF_GRID_MAX = (cfg.graph.explicit_rbf_grid_max)
+EXPLICIT_RBF_SIGMA = (cfg.graph.explicit_rbf_sigma)
+EXPLICIT_RBF_INIT_SCALE = (cfg.graph.explicit_rbf_init_scale)
+
 KAN_BASIS_FUNCTIONS = cfg.graph.kan_basis_functions
 KAN_LAYERS = cfg.graph.kan_layers
 KAN_HEADS = cfg.graph.kan_heads
@@ -102,19 +120,60 @@ ENABLE_SIGNED_HEAD_MESSAGES = cfg.graph.enable_signed_head_messages
 GRAPH_HEAD_SIGNS = list(cfg.graph.head_signs)
 GRAPH_MIX = cfg.graph.graph_mix
 
-CFC_BACKBONE_LAYERS = cfg.cfc.backbone_layers
-CFC_BACKBONE_UNITS = cfg.cfc.backbone_units
-CFC_PHYSICS_MODE = cfg.cfc.physics_mode
 USE_SEQ_CFC = cfg.cfc.use_seq_cfc
 FMRI_STEP_PROJ_DIM = cfg.cfc.fmri_step_proj_dim
+
 TAU_MIN_PHYS = cfg.cfc.tau_min_phys
 TAU_MAX_PHYS = cfg.cfc.tau_max_phys
 TAU_BOUND_MODE = cfg.cfc.tau_bound_mode
+
+CFC_USE_EXPLICIT_NODE_TAU = (cfg.cfc.use_explicit_node_tau)
+CFC_EXPLICIT_NODE_TAU_INIT = (cfg.cfc.explicit_node_tau_init)
+CFC_BACKBONE_LAYERS = cfg.cfc.backbone_layers
+CFC_BACKBONE_UNITS = cfg.cfc.backbone_units
+CFC_PHYSICS_MODE = cfg.cfc.physics_mode
+CFC_FIX_GATE_TO_ONE = cfg.cfc.fix_gate_to_one
+CFC_FIX_TAU_TO_CONSTANT = cfg.cfc.fix_tau_to_constant
+CFC_FIXED_TAU_VALUE = cfg.cfc.fixed_tau_value
+CFC_DISABLE_NODE_BIAS = cfg.cfc.disable_node_bias
+CFC_USE_EXPLICIT_NODE_DRIVE = cfg.cfc.use_explicit_node_drive
+
+CFC_FIX_INTRINSIC_DRIVE_TO_CONSTANT = (
+    cfg.cfc.fix_intrinsic_drive_to_constant
+)
+
+CFC_FIXED_INTRINSIC_DRIVE_VALUE = (
+    cfg.cfc.fixed_intrinsic_drive_value
+)
+
+CFC_ANCHOR_INTRINSIC_DRIVE_ORIENTATION = (
+    cfg.cfc.anchor_intrinsic_drive_orientation
+)
+CFC_DRIVE_READOUT_GAIN_INIT = (
+    cfg.cfc.drive_readout_gain_init
+)
+
+CFC_DRIVE_READOUT_PER_HORIZON = (
+    cfg.cfc.drive_readout_per_horizon
+)
+
+CFC_DRIVE_READOUT_USE_TRAJECTORY = (
+    cfg.cfc.drive_readout_use_trajectory
+)
+
+CFC_DRIVE_TEMPORAL_FINAL_LOGIT_INIT = (
+    cfg.cfc.drive_temporal_final_logit_init
+)
+
 CFC_GATE_TARGET = cfg.cfc.gate_target
 CFC_GATE_MIN = cfg.cfc.gate_min
 CFC_GATE_MAX = cfg.cfc.gate_max
 CFC_F_ACTIVITY_MAX = cfg.cfc.f_activity_max
 CFC_DRIVE_MAX_ABS = cfg.cfc.drive_max_abs
+CFC_USE_EXTRACTOR_CONTEXT_IN_DRIVE = (cfg.cfc.use_extractor_context_in_drive)
+CFC_INITIAL_HIDDEN_FROM_CONTEXT = (cfg.cfc.initial_hidden_from_context)
+CFC_USE_FMRI_STEP_INPUT = (cfg.cfc.use_fmri_step_input)
+CFC_RESIDUAL_PREDICTION_FROM_LAST_FMRI = (cfg.cfc.residual_prediction_from_last_fmri)
 
 USE_TEMPORAL_STIM_ENCODER = cfg.temporal_stimulus.use_temporal_stim_encoder
 STIM_ENCODER_KERNEL = cfg.temporal_stimulus.kernel_size

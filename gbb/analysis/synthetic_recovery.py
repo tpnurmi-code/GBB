@@ -28,7 +28,7 @@ class RecoveryTarget:
 DEFAULT_NODE_RECOVERY_TARGETS: tuple[RecoveryTarget, ...] = (
     RecoveryTarget(
         key="tau",
-        display_name="CfC effective timescale",
+        display_name="CfC baseline timescale",
         ground_truth_npz_key="tau_seconds",
         ground_truth_map_stem="GT_CfC_Tau_s",
         learned_filename="Map_CfC_Tau_s.npy",

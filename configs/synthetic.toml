@@ -87,7 +87,7 @@ test_workers = 0
 
 [training]
 batch_size = 16
-num_epochs = 20
+num_epochs = 100
 patience = 15
 
 learning_rate = 0.001
@@ -166,6 +166,9 @@ gate_max = 0.95
 f_activity_max = 3.0
 drive_max_abs = 3.0
 
+use_extractor_context_in_drive = false
+initial_hidden_from_context = true
+fix_gate_to_one = true
 
 [temporal_stimulus]
 use_temporal_stim_encoder = true

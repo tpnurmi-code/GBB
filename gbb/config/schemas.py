@@ -13,15 +13,13 @@ ColumnarMaskPolicy = Literal["DISABLED", "OPTIONAL", "ERROR", "REGION_FALLBACK",
 
 ModelType = Literal["H1", "H2", "H3", "H4", "H5", "H6"]
 StimulusMode = Literal["EVENTS", "DENSE", "NONE"]
-StimulusInjectionMode = Literal[
-    "REGION_NAME",
-    "COORDINATES",
-    "COORDS_REGION_INTERSECTION",
-]
+StimulusInjectionMode = Literal["REGION_NAME", "COORDINATES", "COORDS_REGION_INTERSECTION",]
 ResponseFunction = Literal["hrf", "cbv", "uniform"]
 CfcPhysicsMode = Literal["standard", "biophysical"]
 TauBoundMode = Literal["sigmoid", "softplus"]
-
+FmriNormalization = Literal["per_node_zscore", "global_zscore", "none",]
+EarlyStoppingMode = Literal["off", "loss", "correlation", "loss_and_correlation",]
+GraphMode = Literal["attention", "explicit_linear", "explicit_rbf",]
 
 @dataclass
 class ExperimentConfig:
@@ -29,7 +27,7 @@ class ExperimentConfig:
     super_computer_training: bool = False
     demonstration: bool = True
     model_type: ModelType = "H1"
-
+    split_seed: int | None = None
 
 @dataclass
 class PathConfig:
@@ -49,10 +47,17 @@ class MaskerConfig:
     high_pass: float | None = None
     columnar_mask_policy: ColumnarMaskPolicy = "DISABLED"
 
+    # "per_node_zscore" = legacy behavior
+    # "global_zscore"   = one affine transform for the
+    #                     entire run, preserving relative
+    #                     node baselines/amplitudes
+    # "none"            = raw extracted NIfTI values
+    fmri_normalization: FmriNormalization = ("per_node_zscore")
+
 
 @dataclass
 class StimulusConfig:
-    
+
     mode: StimulusMode = "DENSE"
     injection_mode: StimulusInjectionMode = "COORDS_REGION_INTERSECTION"
     sensory_regions: list[str] = field(
@@ -85,6 +90,11 @@ class HemodynamicConfig:
     use_head: bool = True
     kernel_size: int = 5
     init: ResponseFunction = "hrf"
+
+    # When False, use only the shared/global haemodynamic
+    # gain and bias. This removes node-specific measurement
+    # affine parameters as an identifiability shortcut.
+    node_specific_gain_bias: bool = True
 
 
 @dataclass
@@ -119,7 +129,7 @@ class TrainingConfig:
     maskout_timeseries: bool = True
     maskout_length: int = 5
     dropout: float = 0.3
-
+    early_stopping_mode: EarlyStoppingMode = "correlation"
 
 @dataclass
 class FeatureExtractorConfig:
@@ -135,6 +145,17 @@ class FeatureExtractorConfig:
 
 @dataclass
 class GraphConfig:
+    explicit_linear_init_scale: float = 0.01
+
+    # D13
+    explicit_rbf_num_basis: int = 5
+    explicit_rbf_grid_min: float = -0.8
+    explicit_rbf_grid_max: float = 0.8
+    explicit_rbf_sigma: float = 0.30
+    explicit_rbf_init_scale: float = 0.005
+
+    graph_mode: GraphMode = "attention"
+
     kan_basis_functions: int = 5
     kan_layers: int = 1
     kan_heads: int = 3
@@ -155,6 +176,28 @@ class CfcConfig:
     tau_min_phys: float = 1.5
     tau_max_phys: float = 12.0
     tau_bound_mode: TauBoundMode = "sigmoid"
+    use_extractor_context_in_drive: bool = False
+
+    # Diagnostic controls for observation-conditioned
+    # versus generative CfC dynamics.
+    use_fmri_step_input: bool = True
+    residual_prediction_from_last_fmri: bool = True
+
+    initial_hidden_from_context: bool = True
+    fix_gate_to_one: bool = True
+    fix_tau_to_constant: bool = False
+    fixed_tau_value: float = 2.933333333333333
+    use_explicit_node_tau: bool = False
+    explicit_node_tau_init: float = 3.0
+    disable_node_bias: bool = False
+    use_explicit_node_drive: bool = False
+    fix_intrinsic_drive_to_constant: bool = False
+    fixed_intrinsic_drive_value: float = 0.0
+    anchor_intrinsic_drive_orientation: bool = False
+    drive_readout_gain_init: float = 1.0
+    drive_readout_per_horizon: bool = False
+    drive_readout_use_trajectory: bool = False
+    drive_temporal_final_logit_init: float = 5.0
     gate_target: float = 0.50
     gate_min: float = 0.05
     gate_max: float = 0.95
@@ -242,5 +285,61 @@ class Config:
 
     def finalize(self) -> "Config":
         if self.cfc.fmri_step_proj_dim is None:
-            self.cfc.fmri_step_proj_dim = self.cfc.backbone_units
+            self.cfc.fmri_step_proj_dim = (
+                self.cfc.backbone_units
+            )
+
+        graph_mode = str(
+            self.graph.graph_mode
+        ).lower()
+
+        if graph_mode not in {
+            "attention",
+            "explicit_linear",
+            "explicit_rbf",
+        }:
+            raise ValueError(
+                "graph_mode must be "
+                "'attention' or 'explicit_linear'."
+                "or 'explicit_rbf'."
+            )
+
+        if self.graph.explicit_rbf_num_basis < 3:
+            raise ValueError(
+            "explicit_rbf_num_basis must be >= 3."
+        )
+
+        if (
+            self.graph.explicit_rbf_grid_max
+            <= self.graph.explicit_rbf_grid_min
+        ):
+            raise ValueError(
+                "explicit_rbf_grid_max must exceed "
+                "explicit_rbf_grid_min."
+            )
+
+        if self.graph.explicit_rbf_sigma <= 0.0:
+            raise ValueError(
+            "explicit_rbf_sigma must be positive."
+        )
+
+        if self.graph.explicit_rbf_init_scale < 0.0:
+            raise ValueError(
+            "explicit_rbf_init_scale "
+            "must be non-negative."
+        )
+
+
+        self.graph.graph_mode = graph_mode
+
+
+        if (
+            self.graph.explicit_linear_init_scale
+            < 0.0
+        ):
+            raise ValueError(
+                "explicit_linear_init_scale "
+                "must be non-negative."
+            )
+
         return self

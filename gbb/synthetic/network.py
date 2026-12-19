@@ -237,7 +237,7 @@ def build_ground_truth_network(
         weight_matrix[0, dst, src] = signed_weight
 
     # Normalize incoming absolute weights per target to maintain stable dynamics.
-    weight_array = np.asarray(weights, dtype=np.float64)
+    weight_array = (np.asarray(weights, dtype=np.float64) * float(config.network_strength_scale))
     target_array = np.asarray(target, dtype=np.int64)
     channel_array = np.asarray(channel, dtype=np.int64)
     for dst in range(n):

@@ -193,7 +193,7 @@ def simulate_neural_dynamics(
         edge_weight *= np.asarray(connectivity_scale, dtype=np.float64)
 
     activity = np.zeros((steps, n), dtype=np.float64)
-    activity[0] = rng.normal(0.0, 0.03, size=n)
+    activity[0] = rng.normal(0.0, config.initial_state_sd, size=n,)
     driver_trace = np.zeros((steps, n), dtype=np.float32)
     suppressive_trace = np.zeros((steps, n), dtype=np.float32)
     modulatory_trace = np.zeros((steps, n), dtype=np.float32)

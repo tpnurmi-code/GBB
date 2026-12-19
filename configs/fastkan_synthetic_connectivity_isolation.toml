@@ -1,0 +1,625 @@
+# ============================================================
+# Glass-Box Brain
+# FastKAN Synthetic Connectivity Isolation Configuration
+# ============================================================
+#
+# Purpose
+# -------
+# Controlled synthetic connectivity / FastKAN identifiability tests.
+#
+# This configuration intentionally removes or freezes CfC-side
+# mechanisms that could absorb a true interregional interaction:
+#
+#   - CfC gate is fixed to g = 1
+#   - tau is fixed to the known synthetic value
+#   - intrinsic drive is fixed to zero
+#   - node-specific latent bias is disabled
+#   - extractor context does not enter every CfC step
+#   - extractor context does not initialize h0
+#   - observed fMRI does not enter the CfC recurrent update
+#   - last-fMRI residual prediction is disabled
+#
+# Therefore, when synthetic connectivity is enabled, connectivity
+# should be the principal trainable mechanistic source of
+# interregional structure.
+#
+# IMPORTANT:
+# The synthetic generator must provide sufficiently diverse
+# stimulation across runs/nodes. This TOML does not itself create
+# the multi-pattern persistent-excitation design.
+#
+# Intended first use:
+#   clean 18-node synthetic CBV connectivity benchmark
+#   known tau
+#   zero intrinsic drive
+#   zero neural noise
+#   zero haemodynamic heterogeneity
+#   zero observation noise
+#
+# ============================================================
+
+
+[experiment]
+
+# Optimization seed.
+seed = 1
+
+# Keep the train/test split identical when comparing
+# optimization seeds.
+split_seed = 1
+
+super_computer_training = false
+
+# Keeps hard pruning disabled through the existing
+# demonstration-mode safeguard.
+demonstration = true
+
+# H1 is retained as the controlled baseline architecture.
+model_type = "H1"
+
+
+# ============================================================
+# Observation preprocessing
+# ============================================================
+
+[masker]
+
+detrend = false
+
+columnar_mask_policy = "OPTIONAL"
+
+# Critical for mechanistic scale-recovery tests.
+#
+# Do not independently z-score nodes here, because that can
+# destroy absolute amplitude and baseline relationships.
+fmri_normalization = "none"
+
+
+# ============================================================
+# Stimulus
+# ============================================================
+
+[stimulus]
+
+mode = "EVENTS"
+
+injection_mode = "REGION_NAME"
+
+# These labels keep the configuration compatible with the
+# existing 18-node synthetic sensorimotor datasets.
+#
+# The actual connectivity benchmark should nevertheless use
+# multiple distinct stimulus patterns across runs rather than
+# one identical input delivered everywhere.
+sensory_regions = [
+    "S1",
+    "S2",
+    "M1",
+    "Association",
+]
+
+excluded_regions = []
+
+response_function = "cbv"
+
+# The haemodynamic model is handled explicitly by GBB.
+convolve_stimulus = false
+
+allow_stimulus_preconv_with_hemo = false
+
+required_trial_type = "hand_movement"
+
+input_channels = 1
+
+missing_stimulus_policy = "ERROR"
+stimulus_shape_policy = "ERROR"
+sensory_selection_policy = "STRICT"
+
+require_nonzero_stimulus = true
+
+# This permits synthetic experiments in which all nodes can
+# potentially receive direct stimulus, but does NOT mean that
+# the generator should give every node an identical input.
+allow_all_nodes_stimulus = true
+
+
+# ============================================================
+# Haemodynamic observation model
+# ============================================================
+
+[hemodynamics]
+
+use_head = true
+
+kernel_size = 5
+
+init = "cbv"
+
+# Do not allow node-specific affine observation parameters
+# to compensate for mechanistic node/edge parameters.
+node_specific_gain_bias = false
+
+
+# ============================================================
+# Dataset split
+# ============================================================
+
+[dataloader]
+
+# For the planned 8-subject x 2-run benchmark this gives
+# 12 train runs and 4 held-out runs.
+train_set_size = 0.75
+
+# The connectivity benchmark should preferably contain
+# multiple stimulus patterns/runs per synthetic subject.
+num_runs = 2
+
+# Zero workers improves deterministic debugging and keeps
+# the synthetic positive control simple.
+train_workers = 0
+test_workers = 0
+
+
+# ============================================================
+# Training
+# ============================================================
+
+[training]
+
+batch_size = 16
+
+# Longer than the early tau experiments because the D8 series
+# showed that mechanistic models can keep improving after
+# predictive correlation has effectively saturated.
+num_epochs = 200
+
+patience = 40
+
+# Mechanistic synthetic runs should stop on prediction error,
+# not correlation.
+early_stopping_mode = "loss"
+
+learning_rate = 0.001
+
+# This remains the global optimizer weight decay.
+#
+# When explicit connectivity parameters are added, they should
+# ideally be placed in their own optimizer parameter group with
+# weight_decay = 0.0.
+weight_decay = 0.00001
+
+grad_clip = 1.0
+
+use_amp = true
+
+tr = 2.5
+
+accel_axes = 1
+
+window_size = 30
+
+prediction_horizon = 5
+
+num_nodes_expected = 18
+
+adjacency_sigma = 40.0
+
+
+# ------------------------------------------------------------
+# Hard pruning
+# ------------------------------------------------------------
+#
+# Hard pruning should NOT operate during the initial synthetic
+# connectivity-identifiability experiments.
+#
+# demonstration = true together with
+# disable_hard_prune_in_demo = true guarantees this with the
+# present training implementation.
+
+prune_start_frac = 0.50
+prune_every_epochs = 5
+min_epochs_before_prune = 30
+disable_hard_prune_in_demo = true
+
+
+# ------------------------------------------------------------
+# Validation
+# ------------------------------------------------------------
+
+validate_every_epochs = 5
+
+always_validate_final = true
+
+
+# ------------------------------------------------------------
+# Data augmentation / masking
+# ------------------------------------------------------------
+
+# Do not corrupt the deterministic positive-control input.
+maskout_timeseries = false
+
+maskout_length = 5
+
+# No general training dropout in the initial identifiability test.
+dropout = 0.0
+
+
+# ============================================================
+# Feature extractor
+# ============================================================
+
+[feature_extractor]
+
+# Retain the tested H1 dimensions.
+hidden_dim = 64
+
+dropout = 0.0
+
+cnn_stride = 1
+
+cnn_layers = 2
+
+# Retained for schema completeness / later H4/H6 comparisons.
+rnn_layers = 2
+transformer_layers = 2
+mlp_layers = 3
+
+local_attention_radius = 4
+
+
+# ============================================================
+# FastKAN / graph
+# ============================================================
+
+[graph]
+
+# Initial nonlinear FastKAN benchmark size.
+kan_basis_functions = 5
+
+kan_layers = 1
+
+# Current implementation requires the existing head structure.
+#
+# This may be replaced later by the explicit mechanistic
+# linear/RBF connectivity layer discussed separately.
+kan_heads = 3
+
+spline_coeff = 0.05
+
+
+# ------------------------------------------------------------
+# Structural prior
+# ------------------------------------------------------------
+#
+# The first synthetic recovery experiment must infer
+# connectivity from the generated dynamics rather than being
+# handed an anatomical prior.
+
+adjacency_prior_strength = 0.0
+
+
+# Current FastKAN signed-head machinery.
+enable_signed_head_messages = true
+
+head_signs = [
+    1.0,
+    -1.0,
+    0.5,
+]
+
+
+# ------------------------------------------------------------
+# Graph contribution
+# ------------------------------------------------------------
+#
+# IMPORTANT:
+#
+# Use graph_mix = 1.0 for connectivity recovery.
+#
+# Otherwise:
+#
+#     effective interaction = graph_mix * FastKAN interaction
+#
+# creates another amplitude decomposition and makes absolute
+# connectivity strength harder to identify.
+
+graph_mix = 1.0
+
+
+# ============================================================
+# CfC mechanistic dynamics
+# ============================================================
+
+[cfc]
+
+backbone_layers = 2
+
+backbone_units = 128
+
+physics_mode = "biophysical"
+
+use_seq_cfc = true
+
+fmri_step_proj_dim = 128
+
+
+# ------------------------------------------------------------
+# Tau range
+# ------------------------------------------------------------
+#
+# This deliberately uses the restricted synthetic benchmark
+# range rather than the broader production range.
+
+tau_min_phys = 1.5
+tau_max_phys = 4.5
+
+tau_bound_mode = "sigmoid"
+
+
+# ------------------------------------------------------------
+# Feature-extractor shortcut controls
+# ------------------------------------------------------------
+
+# VALIDATED POLICY:
+#
+# H1 context must NOT be injected into every CfC update.
+use_extractor_context_in_drive = false
+
+
+# For the first connectivity-only positive control, h0 is also
+# prevented from carrying subject/run temporal information.
+#
+# Later full GBB tests can restore:
+#
+#     initial_hidden_from_context = true
+#
+# after connectivity itself has passed recovery.
+initial_hidden_from_context = false
+
+
+# ------------------------------------------------------------
+# Observation shortcut controls
+# ------------------------------------------------------------
+
+# Do not let current observed fMRI directly drive the
+# mechanistic recurrent state.
+use_fmri_step_input = false
+
+
+# Do not let prediction bypass the mechanistic dynamics by
+# adding the final observed fMRI sample.
+residual_prediction_from_last_fmri = false
+
+
+# ------------------------------------------------------------
+# CfC gate
+# ------------------------------------------------------------
+#
+# VALIDATED MECHANISTIC POLICY:
+#
+# g = 1
+#
+# This leaves tau as the explicit persistence mechanism.
+
+fix_gate_to_one = true
+
+
+# ------------------------------------------------------------
+# Tau
+# ------------------------------------------------------------
+#
+# Connectivity-only benchmark:
+# tau is known exactly and therefore frozen.
+
+fix_tau_to_constant = true
+
+fixed_tau_value = 2.933333333333333
+
+
+# ------------------------------------------------------------
+# Node-specific latent bias
+# ------------------------------------------------------------
+#
+# Must remain disabled so it cannot encode the spatial
+# interaction pattern.
+
+disable_node_bias = true
+
+
+# ------------------------------------------------------------
+# Intrinsic drive
+# ------------------------------------------------------------
+#
+# Use the explicit drive parameterization, but freeze it to
+# d_i = 0 for all nodes.
+#
+# This requires the fixed-drive patch described previously.
+
+use_explicit_node_drive = true
+
+fix_intrinsic_drive_to_constant = true
+
+fixed_intrinsic_drive_value = 0.0
+
+
+# No orientation anchor is required because d is fixed and
+# is not being estimated in this experiment.
+
+anchor_intrinsic_drive_orientation = false
+
+
+# ------------------------------------------------------------
+# Protected-drive readout settings
+# ------------------------------------------------------------
+#
+# These are retained at harmless defaults for compatibility.
+# The drive parameter itself is fixed at zero.
+
+drive_readout_gain_init = 1.0
+
+drive_readout_per_horizon = false
+
+drive_readout_use_trajectory = false
+
+drive_temporal_final_logit_init = 5.0
+
+
+# ------------------------------------------------------------
+# Remaining CfC physical limits
+# ------------------------------------------------------------
+
+gate_target = 0.50
+gate_min = 0.05
+gate_max = 0.95
+
+f_activity_max = 3.0
+drive_max_abs = 3.0
+
+
+# ============================================================
+# Temporal stimulus encoder
+# ============================================================
+
+[temporal_stimulus]
+
+use_temporal_stim_encoder = true
+
+# Do not introduce additional learnable temporal smoothing
+# into the first connectivity positive control.
+kernel_size = 1
+
+dropout_prob = 0.0
+
+dropout_start_frac = 1.0
+
+
+# ============================================================
+# Loss
+# ============================================================
+#
+# FIRST POSITIVE CONTROL:
+#
+# optimize absolute predictive error only.
+#
+# Prediction correlation is deliberately excluded because the
+# intrinsic-drive experiments demonstrated that high
+# correlation can coexist with incorrect absolute mechanistic
+# scale.
+
+[losses]
+
+lambda_accuracy = 1.0
+
+lambda_correlation = 0.0
+lambda_correlation_final = 0.0
+
+reg_phase_start_frac = 1.0
+
+lambda_var = 0.0
+lambda_derivative = 0.0
+
+
+# ------------------------------------------------------------
+# Generic structural / network regularization
+# ------------------------------------------------------------
+#
+# All disabled for the first matched positive control.
+#
+# Sparsity should be introduced only after dense connectivity
+# recovery has been demonstrated.
+
+lambda_metabolic = 0.0
+lambda_sparsity = 0.0
+lambda_wiring = 0.0
+lambda_group_lasso = 0.0
+lambda_head_group = 0.0
+
+lambda_smoothness = 0.0
+lambda_orth_loss = 0.0
+
+lambda_longterm = 0.0
+
+longterm_threshold_moderate = 8.0
+longterm_threshold_extreme = 20.0
+
+
+# ------------------------------------------------------------
+# Tau regularizers
+# ------------------------------------------------------------
+#
+# Tau is fixed, so all of these must remain zero.
+
+lambda_tau_var = 0.0
+lambda_tau_saturation = 0.0
+lambda_tau_diversity = 0.0
+lambda_tau_smooth = 0.0
+lambda_tau_hier = 0.0
+lambda_rank_loss = 0.0
+
+tau_lognormal_median = 5.0
+tau_lognormal_sigma = 0.5
+
+
+# ------------------------------------------------------------
+# FastKAN head constraints
+# ------------------------------------------------------------
+#
+# Do not impose additional head penalties during the first
+# positive-control recovery experiment.
+
+lambda_head_sign = 0.0
+
+head_sign_warmup_frac = 1.0
+
+head_mod_gain_penalty = 0.0
+
+
+# ------------------------------------------------------------
+# CfC population regularization
+# ------------------------------------------------------------
+#
+# Disabled because all relevant CfC quantities are already
+# fixed or explicitly constrained in this experiment.
+
+lambda_cfc_pop = 0.0
+
+cfc_node_bias_smooth_w = 0.0
+cfc_node_bias_l2_w = 0.0
+cfc_gate_reg_w = 0.0
+cfc_delta_energy_w = 0.0
+cfc_f_activity_w = 0.0
+cfc_drive_balance_w = 0.0
+cfc_drive_bound_w = 0.0
+
+
+# ============================================================
+# Spatial smoothness metadata
+# ============================================================
+#
+# Retained for configuration completeness; the corresponding
+# loss is disabled above.
+
+[smoothness]
+
+sigma_mm = 40.0
+
+k_neighbors = 15
+
+
+# ============================================================
+# Hyperparameter optimization
+# ============================================================
+#
+# Not used during the controlled FastKAN recovery benchmark.
+# Keep the canonical values so the configuration remains a
+# complete GBB configuration.
+
+[optimization]
+
+n_trials = 50
+
+trials_per_eval = 3
+
+baseline_mse = 0.80
+
+max_perf_drop = 0.05

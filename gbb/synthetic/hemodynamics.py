@@ -94,10 +94,23 @@ def build_hemodynamic_ground_truth(
         amplitude = 0.85 + 0.35 * (1.0 - anatomy.hierarchy) + 0.12 * layer_fraction
         onset = 0.15 + 0.22 * anatomy.hierarchy
 
-    peak += rng.normal(0.0, 0.18, size=n)
-    dispersion *= rng.lognormal(mean=0.0, sigma=0.05, size=n)
-    amplitude *= rng.lognormal(mean=0.0, sigma=0.08, size=n)
-    onset += rng.normal(0.0, 0.06, size=n)
+    heterogeneity = float(config.hemodynamic_heterogeneity_scale)
+
+    def shrink_to_mean(values: np.ndarray,) -> np.ndarray:
+        values = np.asarray(values, dtype=np.float64,)
+        mean = float(values.mean())
+        return (mean+ heterogeneity* (values - mean))
+
+    peak = shrink_to_mean(peak)
+    dispersion = shrink_to_mean(dispersion)
+    undershoot = shrink_to_mean(undershoot)
+    amplitude = shrink_to_mean(amplitude)
+    onset = shrink_to_mean(onset)
+
+    peak += rng.normal(0.0, 0.18 * heterogeneity, size=n,)
+    dispersion *= rng.lognormal(mean=0.0, sigma=0.05 * heterogeneity, size=n,)
+    amplitude *= rng.lognormal(mean=0.0, sigma=0.08 * heterogeneity, size=n,)
+    onset += rng.normal(0.0, 0.06 * heterogeneity, size=n,)
 
     if subject_scale is not None:
         subject_scale = np.asarray(subject_scale, dtype=np.float64)
@@ -147,29 +160,109 @@ def observe_fmri(
     hemodynamics: HemodynamicGroundTruth,
 ) -> np.ndarray:
     """Convolve latent neural activity and sample at the fMRI TR."""
-    neural_activity = np.asarray(neural_activity, dtype=np.float64)
-    if neural_activity.ndim != 2:
-        raise ValueError("neural_activity must have shape (steps, nodes)")
-    steps, nodes = neural_activity.shape
-    if hemodynamics.kernels.shape[0] != nodes:
-        raise ValueError("Hemodynamic kernels and neural nodes do not match")
+    neural_activity = np.asarray(
+        neural_activity,
+        dtype=np.float64,
+    )
 
-    convolved = np.empty_like(neural_activity, dtype=np.float64)
+    if neural_activity.ndim != 2:
+        raise ValueError(
+            "neural_activity must have shape (steps, nodes)"
+        )
+
+    steps, nodes = neural_activity.shape
+
+    if hemodynamics.kernels.shape[0] != nodes:
+        raise ValueError(
+            "Hemodynamic kernels and neural nodes do not match"
+        )
+
+    convolved = np.empty_like(
+        neural_activity,
+        dtype=np.float64,
+    )
+
     for node in range(nodes):
+
         signal = fftconvolve(
             neural_activity[:, node],
             hemodynamics.kernels[node],
             mode="full",
         )[:steps]
-        convolved[:, node] = hemodynamics.amplitude[node] * signal
+
+        convolved[:, node] = (
+            hemodynamics.amplitude[node]
+            * signal
+        )
 
     sample_indices = np.rint(
-        np.arange(config.n_timepoints, dtype=np.float64) * config.tr / config.neural_dt
+        np.arange(
+            config.n_timepoints,
+            dtype=np.float64,
+        )
+        * config.tr
+        / config.neural_dt
     ).astype(int)
-    sample_indices = np.clip(sample_indices, 0, steps - 1)
-    sampled = convolved[sample_indices]
-    sampled -= sampled.mean(axis=0, keepdims=True)
-    scale = sampled.std(axis=0, keepdims=True) + 1e-6
-    # Keep region-specific amplitude differences while preventing extreme scales.
-    sampled = sampled / scale * hemodynamics.amplitude[None, :]
-    return sampled.astype(np.float32)
+
+    sample_indices = np.clip(
+        sample_indices,
+        0,
+        steps - 1,
+    )
+
+    sampled = convolved[
+        sample_indices
+    ]
+
+    normalization = str(
+        config.observation_normalization
+    ).lower()
+
+    if normalization == "per_node_zscore":
+
+        sampled = (
+            sampled
+            - sampled.mean(
+                axis=0,
+                keepdims=True,
+            )
+        )
+
+        scale = (
+            sampled.std(
+                axis=0,
+                keepdims=True,
+            )
+            + 1e-6
+        )
+
+        # Legacy behavior. Independent node standardization
+        # removes the original amplitude, so restore the
+        # intended haemodynamic amplitude afterwards.
+        sampled = (
+            sampled
+            / scale
+            * hemodynamics.amplitude[
+                None,
+                :
+            ]
+        )
+
+    elif normalization == "none":
+
+        # Preserve absolute node baselines and amplitudes.
+        #
+        # The haemodynamic amplitude has already been
+        # applied during convolution above.
+        pass
+
+    else:
+
+        raise ValueError(
+            "Unknown observation normalization: "
+            f"{config.observation_normalization}"
+        )
+
+    return sampled.astype(
+        np.float32
+    )
