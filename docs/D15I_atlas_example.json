@@ -1,0 +1,50 @@
+{
+  "julich": {
+    "provider": "Julich-Brain",
+    "version": "3.1",
+    "space": "ICBM 2009c",
+    "template": "template.nii.gz",
+    "maps": {
+      "area0": "area0.nii.gz",
+      "area1": "area1.nii.gz",
+      "area2": "area2.nii.gz",
+      "area3": "area3.nii.gz"
+    },
+    "regions": {
+      "area0": "Area 3a (PostCG) right",
+      "area1": "Area 3b (PostCG) right",
+      "area2": "Area 1 (PostCG) right",
+      "area3": "Area 2 (PostCS) right"
+    },
+    "sha256": {
+      "template.nii.gz": "e3ff998d5c3ce48aba3d286908685a3d42def3b86def4cf0cfe2dd091a80a9a6",
+      "area0.nii.gz": "5749a69a2fc795f3bce08e0596b1b2631f2c9c8333eca7cba56bf8838da05527",
+      "area1.nii.gz": "bb7fdeea99fa23fcbf7cbbe946d68140a51dcf2f09bb59a5af0218dda5f2a789",
+      "area2.nii.gz": "0e8860b34d153419643036b62f9394f2d0bcc23190aeaffde974e44fb715021c",
+      "area3.nii.gz": "8905b2f0acd3c4d0fa7fc1b2dd85bdde551d1bcd869c377cf0c159265332fc25"
+    }
+  },
+  "regional": {
+    "provider": "O'Neill digitAtlas",
+    "version": "master",
+    "space": "MNI152NLin6Asym assumed",
+    "template": "t6.nii.gz",
+    "maps": {
+      "D2": "D2.nii.gz",
+      "D3": "D3.nii.gz",
+      "D4": "D4.nii.gz"
+    },
+    "sources": {
+      "t6.nii.gz": "https://templateflow.s3.amazonaws.com/tpl-MNI152NLin6Asym/tpl-MNI152NLin6Asym_res-02_T1w.nii.gz",
+      "D2.nii.gz": "https://raw.githubusercontent.com/georgeoneill/digitAtlas/master/FPM/vol/LD2_manual.nii.gz",
+      "D3.nii.gz": "https://raw.githubusercontent.com/georgeoneill/digitAtlas/master/FPM/vol/LD3_manual.nii.gz",
+      "D4.nii.gz": "https://raw.githubusercontent.com/georgeoneill/digitAtlas/master/FPM/vol/LD4_manual.nii.gz"
+    },
+    "sha256": {
+      "t6.nii.gz": "2a814da50173599a857d96246dc057d548072bd6dffa499f75724dbad20792b1",
+      "D2.nii.gz": "26f8e21d3bfcea9ac3d546de32407b665410719e39a956fe8f9ecf391d643c6c",
+      "D3.nii.gz": "53d1b89b34d6ac453ee8464a0336f3690b121440fa7110e5d862d6e8a09de4d8",
+      "D4.nii.gz": "dcf5e03b83b073d16ba7e585b62279fd1a9dcf36fb8dba6b9e837b73145700a0"
+    }
+  }
+}

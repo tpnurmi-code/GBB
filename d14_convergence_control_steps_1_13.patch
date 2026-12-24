@@ -1,0 +1,1000 @@
+--- a/gbb/scripts/d14_joint_recovery.py
++++ b/gbb/scripts/d14_joint_recovery.py
+@@ -27,7 +27,7 @@
+ )
+ 
+ 
+-PATCH_MARKER = "D14_STEPS_9_15_V1"
++PATCH_MARKER = "D14_CONVERGENCE_CONTROL_V1"
+ 
+ # D14 optimization protocol selected after the latent seed-1
+ # constant-LR pilot showed late Adam instability.
+@@ -44,6 +44,17 @@
+ D14_LATE_LR_MILESTONE_2 = 5200
+ D14_LATE_LR_GAMMA = 0.2
+ 
++# Ground-truth-blind convergence defaults for the confirmatory D14
++# protocol. Convergence stopping is opt-in via --min-steps so that
++# historical fixed-budget commands remain exactly fixed-budget runs.
++D14_CONVERGENCE_CHECK_EVERY = 500
++D14_CONVERGENCE_PATIENCE = 3
++D14_CONV_LOSS_REL = 5e-3
++D14_CONV_TAU_RMS = 5e-4
++D14_CONV_DRIVE_RMS = 5e-5
++D14_CONV_FUNCTION_RMS = 5e-5
++D14_CHECKPOINT_EVERY = 500
++
+ 
+ def parse_args():
+ 
+@@ -86,6 +97,78 @@
+         "--steps",
+         type=int,
+         default=2500,
++        help=(
++            "Maximum Adam steps. With --min-steps omitted this remains "
++            "a fixed training budget."
++        ),
++    )
++
++    parser.add_argument(
++        "--min-steps",
++        type=int,
++        default=None,
++        help=(
++            "Enable ground-truth-blind convergence stopping after this "
++            "minimum number of Adam steps. Example: --steps 20000 "
++            "--min-steps 10000."
++        ),
++    )
++
++    parser.add_argument(
++        "--convergence-check-every",
++        type=int,
++        default=D14_CONVERGENCE_CHECK_EVERY,
++        help="Check prediction/mechanism stability every N Adam steps.",
++    )
++
++    parser.add_argument(
++        "--convergence-patience",
++        type=int,
++        default=D14_CONVERGENCE_PATIENCE,
++        help=(
++            "Require this many consecutive stable convergence checks "
++            "after --min-steps before stopping."
++        ),
++    )
++
++    parser.add_argument(
++        "--conv-loss-rel",
++        type=float,
++        default=D14_CONV_LOSS_REL,
++        help="Maximum relative prediction-loss change for stability.",
++    )
++
++    parser.add_argument(
++        "--conv-tau-rms",
++        type=float,
++        default=D14_CONV_TAU_RMS,
++        help="Maximum RMS tau change (seconds) between checks.",
++    )
++
++    parser.add_argument(
++        "--conv-drive-rms",
++        type=float,
++        default=D14_CONV_DRIVE_RMS,
++        help="Maximum RMS intrinsic-drive change between checks.",
++    )
++
++    parser.add_argument(
++        "--conv-function-rms",
++        type=float,
++        default=D14_CONV_FUNCTION_RMS,
++        help=(
++            "Maximum RMS realized RBF-function change between checks."
++        ),
++    )
++
++    parser.add_argument(
++        "--checkpoint-every",
++        type=int,
++        default=D14_CHECKPOINT_EVERY,
++        help=(
++            "Atomically save an Adam checkpoint every N steps. "
++            "Set 0 to disable checkpointing."
++        ),
+     )
+ 
+     parser.add_argument(
+@@ -325,6 +408,177 @@
+         ] = 0.0
+ 
+ 
++def convergence_snapshot(
++    model,
++    eval_grid,
++    centers,
++    sigma,
++):
++    """Return ground-truth-blind physical/mechanistic state."""
++
++    with torch.no_grad():
++        tau = (
++            model.tau_values
++            .detach()
++            .cpu()
++            .numpy()
++            .copy()
++        )
++
++        drive = (
++            model.intrinsic_drive
++            .detach()
++            .cpu()
++            .numpy()
++            .copy()
++        )
++
++        coeff = (
++            model.explicit_rbf_coefficients
++            .detach()
++            .cpu()
++            .numpy()
++            .copy()
++        )
++
++    functions = functions_from_coefficients(
++        coeff,
++        eval_grid,
++        centers,
++        sigma,
++    )
++
++    return {
++        "tau": tau,
++        "drive": drive,
++        "functions": functions,
++    }
++
++
++def rms_change(
++    current,
++    previous,
++) -> float:
++    """RMS change between two same-shaped numeric arrays."""
++
++    current = np.asarray(
++        current,
++        dtype=np.float64,
++    )
++    previous = np.asarray(
++        previous,
++        dtype=np.float64,
++    )
++
++    if current.shape != previous.shape:
++        raise ValueError(
++            "Convergence arrays must have matching shapes: "
++            f"{current.shape} != {previous.shape}"
++        )
++
++    return float(
++        np.sqrt(
++            np.mean(
++                (
++                    current
++                    - previous
++                )
++                ** 2
++            )
++        )
++    )
++
++
++def convergence_diagnostics(
++    current_snapshot,
++    previous_snapshot,
++    *,
++    current_loss: float,
++    previous_loss: float,
++):
++    """Compute ground-truth-blind convergence diagnostics."""
++
++    loss_relative_change = abs(
++        float(current_loss)
++        - float(previous_loss)
++    ) / max(
++        abs(float(previous_loss)),
++        1e-30,
++    )
++
++    return {
++        "loss_relative_change": float(
++            loss_relative_change
++        ),
++        "tau_rms_change": rms_change(
++            current_snapshot["tau"],
++            previous_snapshot["tau"],
++        ),
++        "drive_rms_change": rms_change(
++            current_snapshot["drive"],
++            previous_snapshot["drive"],
++        ),
++        "function_rms_change": rms_change(
++            current_snapshot["functions"],
++            previous_snapshot["functions"],
++        ),
++    }
++
++
++def convergence_is_stable(
++    diagnostics,
++    *,
++    loss_relative_threshold: float,
++    tau_rms_threshold: float,
++    drive_rms_threshold: float,
++    function_rms_threshold: float,
++) -> bool:
++    """Return True only when every convergence diagnostic is stable."""
++
++    return bool(
++        diagnostics["loss_relative_change"]
++        < loss_relative_threshold
++        and diagnostics["tau_rms_change"]
++        < tau_rms_threshold
++        and diagnostics["drive_rms_change"]
++        < drive_rms_threshold
++        and diagnostics["function_rms_change"]
++        < function_rms_threshold
++    )
++
++
++def _cpu_joint_state(state):
++    return {
++        key: value.detach().cpu().clone()
++        for key, value in state.items()
++    }
++
++
++def atomic_torch_save(
++    payload,
++    path: Path,
++) -> None:
++    """Write a torch checkpoint atomically when the filesystem permits."""
++
++    path.parent.mkdir(
++        parents=True,
++        exist_ok=True,
++    )
++
++    temporary_path = path.with_name(
++        path.name + ".tmp"
++    )
++
++    torch.save(
++        payload,
++        temporary_path,
++    )
++
++    temporary_path.replace(
++        path
++    )
++
++
+ def positive_acceptance(
+     tau_metrics,
+     drive_metrics,
+@@ -467,6 +721,64 @@
+ 
+     args = parse_args()
+ 
++    if args.steps <= 0:
++        raise ValueError(
++            "--steps must be positive."
++        )
++
++    convergence_enabled = (
++        args.min_steps is not None
++    )
++
++    if convergence_enabled:
++        if args.min_steps <= 0:
++            raise ValueError(
++                "--min-steps must be positive."
++            )
++        if args.min_steps > args.steps:
++            raise ValueError(
++                "--min-steps cannot exceed --steps."
++            )
++        if args.convergence_check_every <= 0:
++            raise ValueError(
++                "--convergence-check-every must be positive."
++            )
++        if args.convergence_patience <= 0:
++            raise ValueError(
++                "--convergence-patience must be positive."
++            )
++
++        convergence_thresholds = {
++            "loss_relative": float(
++                args.conv_loss_rel
++            ),
++            "tau_rms": float(
++                args.conv_tau_rms
++            ),
++            "drive_rms": float(
++                args.conv_drive_rms
++            ),
++            "function_rms": float(
++                args.conv_function_rms
++            ),
++        }
++
++        if any(
++            value < 0.0
++            for value
++            in convergence_thresholds.values()
++        ):
++            raise ValueError(
++                "Convergence thresholds must be non-negative."
++            )
++    else:
++        convergence_thresholds = None
++
++    if args.checkpoint_every < 0:
++        raise ValueError(
++            "--checkpoint-every must be >= 0."
++        )
++
+     data = (
+         args.data
+         .expanduser()
+@@ -479,6 +791,26 @@
+         .resolve()
+     )
+ 
++    prefix = (
++        f"D14_{args.stage}_"
++        f"seed{args.seed:02d}"
++    )
++
++    checkpoint_path = (
++        output
++        / f"{prefix}_adam_checkpoint.pt"
++    )
++
++    if (
++        args.checkpoint_every > 0
++        and checkpoint_path.exists()
++        and not args.overwrite
++    ):
++        raise FileExistsError(
++            "D14 Adam checkpoint already exists. "
++            "Use --overwrite or choose another output directory."
++        )
++
+     torch.manual_seed(
+         args.seed
+     )
+@@ -1036,6 +1368,52 @@
+             "Phase 3: steps 5201+, multiplier 0.04"
+         )
+ 
++    if convergence_enabled:
++        print()
++        print("D14 CONVERGENCE CONTROL")
++        print("Minimum Adam steps:", args.min_steps)
++        print("Maximum Adam steps:", args.steps)
++        print(
++            "Convergence check every:",
++            args.convergence_check_every,
++        )
++        print(
++            "Convergence patience:",
++            args.convergence_patience,
++        )
++        print(
++            "Loss relative-change threshold:",
++            args.conv_loss_rel,
++        )
++        print(
++            "Tau RMS-change threshold:",
++            args.conv_tau_rms,
++        )
++        print(
++            "Drive RMS-change threshold:",
++            args.conv_drive_rms,
++        )
++        print(
++            "Function RMS-change threshold:",
++            args.conv_function_rms,
++        )
++    else:
++        print()
++        print(
++            "D14 convergence control: disabled "
++            "(fixed Adam budget)."
++        )
++
++    if args.checkpoint_every > 0:
++        print(
++            "Adam checkpoint every:",
++            args.checkpoint_every,
++        )
++        print(
++            "Adam checkpoint path:",
++            checkpoint_path,
++        )
++
+     best_loss = float("inf")
+     best_state = joint_state(
+         tau_raw,
+@@ -1051,6 +1429,18 @@
+     previous_lr_phase = None
+     current_lrs = dict(base_lrs)
+ 
++    previous_conv_snapshot = None
++    previous_conv_loss = None
++    stable_checks = 0
++    convergence_history = []
++
++    actual_adam_steps = 0
++    stop_reason = (
++        "max_steps"
++        if convergence_enabled
++        else "fixed_steps"
++    )
++
+     for step in range(
+         1,
+         args.steps + 1,
+@@ -1128,6 +1518,251 @@
+             diagonal,
+         )
+ 
++        actual_adam_steps = step
++        should_stop = False
++
++        if (
++            convergence_enabled
++            and step
++            % args.convergence_check_every
++            == 0
++        ):
++            with torch.no_grad():
++                check_prediction, check_target = (
++                    predict_stage(
++                        model,
++                        train_sensory,
++                        train_latent,
++                        train_fmri,
++                        kernels,
++                        amplitude,
++                        dt=dt,
++                        tr=tr,
++                        stage=args.stage,
++                    )
++                )
++
++                check_loss = float(
++                    normalized_mse(
++                        check_prediction,
++                        check_target,
++                    ).item()
++                )
++
++            # Unlike the ordinary per-step best-state check above,
++            # this loss corresponds to the state *after* optimizer.step().
++            if check_loss < best_loss:
++                best_loss = check_loss
++                best_state = joint_state(
++                    tau_raw,
++                    drive_raw,
++                    rbf_raw,
++                )
++
++            snapshot = convergence_snapshot(
++                model,
++                eval_grid_np,
++                centers_np,
++                sigma,
++            )
++
++            diagnostics = None
++            stable = False
++
++            if (
++                previous_conv_snapshot
++                is not None
++                and previous_conv_loss
++                is not None
++            ):
++                diagnostics = convergence_diagnostics(
++                    snapshot,
++                    previous_conv_snapshot,
++                    current_loss=check_loss,
++                    previous_loss=previous_conv_loss,
++                )
++
++                stable = convergence_is_stable(
++                    diagnostics,
++                    loss_relative_threshold=(
++                        args.conv_loss_rel
++                    ),
++                    tau_rms_threshold=(
++                        args.conv_tau_rms
++                    ),
++                    drive_rms_threshold=(
++                        args.conv_drive_rms
++                    ),
++                    function_rms_threshold=(
++                        args.conv_function_rms
++                    ),
++                )
++
++            # The checkpoint at exactly --min-steps is the baseline.
++            # Stability patience starts only with later checkpoints, so
++            # patience=3 and check_every=500 means at least 1500 steps
++            # of post-minimum stability evidence before stopping.
++            eligible_for_stopping = (
++                step > args.min_steps
++            )
++
++            if eligible_for_stopping:
++                if stable:
++                    stable_checks += 1
++                else:
++                    stable_checks = 0
++            else:
++                stable_checks = 0
++
++            history_entry = {
++                "step": int(step),
++                "normalized_loss": float(
++                    check_loss
++                ),
++                "eligible_for_stopping": bool(
++                    eligible_for_stopping
++                ),
++                "stable": bool(stable),
++                "stable_checks": int(
++                    stable_checks
++                ),
++            }
++
++            if diagnostics is None:
++                history_entry.update(
++                    {
++                        "loss_relative_change": None,
++                        "tau_rms_change": None,
++                        "drive_rms_change": None,
++                        "function_rms_change": None,
++                    }
++                )
++            else:
++                history_entry.update(
++                    diagnostics
++                )
++
++            convergence_history.append(
++                history_entry
++            )
++
++            if diagnostics is None:
++                print(
++                    "CONVERGENCE",
++                    f"step={step}",
++                    f"loss={check_loss:.6e}",
++                    "baseline",
++                )
++            else:
++                print(
++                    "CONVERGENCE",
++                    f"step={step}",
++                    f"loss={check_loss:.6e}",
++                    "loss_delta="
++                    f"{diagnostics['loss_relative_change']:.3e}",
++                    "tau_delta="
++                    f"{diagnostics['tau_rms_change']:.3e}",
++                    "drive_delta="
++                    f"{diagnostics['drive_rms_change']:.3e}",
++                    "function_delta="
++                    f"{diagnostics['function_rms_change']:.3e}",
++                    f"stable={stable}",
++                    "patience="
++                    f"{stable_checks}/"
++                    f"{args.convergence_patience}",
++                )
++
++            previous_conv_snapshot = snapshot
++            previous_conv_loss = check_loss
++
++            if (
++                eligible_for_stopping
++                and stable_checks
++                >= args.convergence_patience
++            ):
++                stop_reason = "converged"
++                should_stop = True
++
++        if (
++            convergence_enabled
++            and step == args.steps
++            and not should_stop
++        ):
++            stop_reason = "max_steps"
++
++        if (
++            args.checkpoint_every > 0
++            and (
++                step % args.checkpoint_every == 0
++                or should_stop
++                or step == args.steps
++            )
++        ):
++            checkpoint_payload = {
++                "checkpoint_version": 1,
++                "patch_marker": PATCH_MARKER,
++                "stage": args.stage,
++                "seed": int(args.seed),
++                "step": int(step),
++                "stop_reason": (
++                    stop_reason
++                    if (
++                        should_stop
++                        or step == args.steps
++                    )
++                    else "running"
++                ),
++                "joint_state": _cpu_joint_state(
++                    joint_state(
++                        tau_raw,
++                        drive_raw,
++                        rbf_raw,
++                    )
++                ),
++                "optimizer_state": (
++                    optimizer.state_dict()
++                ),
++                "best_loss": float(best_loss),
++                "best_state": _cpu_joint_state(
++                    best_state
++                ),
++                "stable_checks": int(
++                    stable_checks
++                ),
++                "previous_conv_loss": (
++                    None
++                    if previous_conv_loss is None
++                    else float(previous_conv_loss)
++                ),
++                "previous_conv_snapshot": (
++                    previous_conv_snapshot
++                ),
++                "convergence_history": (
++                    convergence_history
++                ),
++                "current_lrs": {
++                    key: float(value)
++                    for key, value
++                    in current_lrs.items()
++                },
++                "torch_rng_state": (
++                    torch.get_rng_state()
++                ),
++                "cuda_rng_state_all": (
++                    torch.cuda.get_rng_state_all()
++                    if torch.cuda.is_available()
++                    else None
++                ),
++                "numpy_random_state": (
++                    np.random.get_state()
++                ),
++            }
++
++            atomic_torch_save(
++                checkpoint_payload,
++                checkpoint_path,
++            )
++
+         if (
+             step == 1
+             or step % 100 == 0
+@@ -1157,6 +1792,15 @@
+                 f"{current_lrs['rbf']:.3e}"
+             )
+ 
++        if should_stop:
++            print()
++            print(
++                "D14 Adam early stop: "
++                f"ground-truth-blind convergence "
++                f"at step {step}."
++            )
++            break
++
+     restore_joint_state(
+         best_state,
+         tau_raw,
+@@ -1173,6 +1817,14 @@
+         "Best Adam normalized loss:",
+         best_loss,
+     )
++    print(
++        "Actual Adam steps:",
++        actual_adam_steps,
++    )
++    print(
++        "Adam stop reason:",
++        stop_reason,
++    )
+ 
+     # ========================================================
+     # JOINT LBFGS POLISH
+@@ -1489,11 +2141,6 @@
+         exist_ok=True,
+     )
+ 
+-    prefix = (
+-        f"D14_{args.stage}_"
+-        f"seed{args.seed:02d}"
+-    )
+-
+     summary_path = (
+         output
+         / f"{prefix}_summary.json"
+@@ -1583,7 +2230,43 @@
+             "adam_schedule":
+                 args.lr_schedule,
+             "adam_steps":
++                int(actual_adam_steps),
++            "requested_max_adam_steps":
+                 int(args.steps),
++            "minimum_adam_steps":
++                (
++                    None
++                    if args.min_steps is None
++                    else int(args.min_steps)
++                ),
++            "stop_reason":
++                stop_reason,
++            "convergence_enabled":
++                bool(convergence_enabled),
++            "convergence_check_every":
++                (
++                    int(args.convergence_check_every)
++                    if convergence_enabled
++                    else None
++                ),
++            "convergence_patience":
++                (
++                    int(args.convergence_patience)
++                    if convergence_enabled
++                    else None
++                ),
++            "convergence_thresholds":
++                convergence_thresholds,
++            "convergence_history":
++                convergence_history,
++            "checkpoint_every":
++                int(args.checkpoint_every),
++            "checkpoint_path":
++                (
++                    str(checkpoint_path)
++                    if args.checkpoint_every > 0
++                    else None
++                ),
+             "base_lr_tau":
+                 float(args.lr_tau),
+             "base_lr_drive":
+--- /dev/null
++++ b/tests/test_d14_convergence_control.py
+@@ -0,0 +1,117 @@
++from __future__ import annotations
++
++import numpy as np
++import torch
++
++from gbb.scripts.d14_joint_recovery import (
++    atomic_torch_save,
++    convergence_diagnostics,
++    convergence_is_stable,
++    rms_change,
++)
++
++
++def test_rms_change_known_values() -> None:
++    current = np.asarray([1.0, 3.0])
++    previous = np.asarray([1.0, 1.0])
++
++    expected = np.sqrt((0.0**2 + 2.0**2) / 2.0)
++
++    assert np.isclose(
++        rms_change(current, previous),
++        expected,
++    )
++
++
++def test_convergence_diagnostics_are_ground_truth_blind() -> None:
++    previous = {
++        "tau": np.asarray([2.0, 3.0]),
++        "drive": np.asarray([0.1, -0.1]),
++        "functions": np.zeros((2, 2, 3)),
++    }
++    current = {
++        "tau": np.asarray([2.0001, 3.0001]),
++        "drive": np.asarray([0.10001, -0.09999]),
++        "functions": np.full((2, 2, 3), 1e-5),
++    }
++
++    diagnostics = convergence_diagnostics(
++        current,
++        previous,
++        current_loss=0.995,
++        previous_loss=1.0,
++    )
++
++    assert np.isclose(
++        diagnostics["loss_relative_change"],
++        0.005,
++    )
++    assert np.isclose(
++        diagnostics["tau_rms_change"],
++        1e-4,
++    )
++    assert np.isclose(
++        diagnostics["drive_rms_change"],
++        1e-5,
++    )
++    assert np.isclose(
++        diagnostics["function_rms_change"],
++        1e-5,
++    )
++
++
++def test_convergence_stability_requires_every_threshold() -> None:
++    diagnostics = {
++        "loss_relative_change": 1e-3,
++        "tau_rms_change": 1e-4,
++        "drive_rms_change": 1e-5,
++        "function_rms_change": 1e-5,
++    }
++
++    assert convergence_is_stable(
++        diagnostics,
++        loss_relative_threshold=5e-3,
++        tau_rms_threshold=5e-4,
++        drive_rms_threshold=5e-5,
++        function_rms_threshold=5e-5,
++    )
++
++    diagnostics["function_rms_change"] = 6e-5
++
++    assert not convergence_is_stable(
++        diagnostics,
++        loss_relative_threshold=5e-3,
++        tau_rms_threshold=5e-4,
++        drive_rms_threshold=5e-5,
++        function_rms_threshold=5e-5,
++    )
++
++
++def test_atomic_torch_save_replaces_checkpoint(tmp_path) -> None:
++    path = tmp_path / "checkpoint.pt"
++
++    atomic_torch_save(
++        {"step": 500, "value": torch.tensor([1.0])},
++        path,
++    )
++    first = torch.load(
++        path,
++        weights_only=False,
++    )
++
++    atomic_torch_save(
++        {"step": 1000, "value": torch.tensor([2.0])},
++        path,
++    )
++    second = torch.load(
++        path,
++        weights_only=False,
++    )
++
++    assert first["step"] == 500
++    assert second["step"] == 1000
++    torch.testing.assert_close(
++        second["value"],
++        torch.tensor([2.0]),
++    )
++    assert not (tmp_path / "checkpoint.pt.tmp").exists()
+--- /dev/null
++++ b/run_d14_convergence.ps1
+@@ -0,0 +1,88 @@
++param(
++    [Parameter(Mandatory = $true)]
++    [string]$Data,
++
++    [Parameter(Mandatory = $true)]
++    [string]$Config,
++
++    [ValidateSet("latent", "noiseless_fmri")]
++    [string]$Stage = "latent",
++
++    [Parameter(Mandatory = $true)]
++    [int]$Seed,
++
++    [int]$SplitSeed = 1,
++
++    [Parameter(Mandatory = $true)]
++    [string]$Output,
++
++    [int]$Steps = 20000,
++    [int]$MinSteps = 10000,
++    [int]$ConvergenceCheckEvery = 500,
++    [int]$ConvergencePatience = 3,
++    [double]$ConvLossRel = 0.005,
++    [double]$ConvTauRms = 0.0005,
++    [double]$ConvDriveRms = 0.00005,
++    [double]$ConvFunctionRms = 0.00005,
++    [int]$CheckpointEvery = 500,
++
++    [double]$LrTau = 0.005,
++    [double]$LrDrive = 0.005,
++    [double]$LrRbf = 0.01,
++    [string]$LrSchedule = "d14_late_piecewise",
++    [int]$LbfgsSteps = 300,
++    [double]$ParityTol = 0.0000005,
++    [string]$Device = "cuda",
++
++    [switch]$Overwrite
++)
++
++$ErrorActionPreference = "Stop"
++
++New-Item -ItemType Directory -Force -Path $Output | Out-Null
++
++$log = Join-Path $Output ("D14_{0}_seed{1:D2}.log" -f $Stage, $Seed)
++
++$pythonArgs = @(
++    "-m", "gbb.scripts.d14_joint_recovery",
++    "--data", $Data,
++    "--config", $Config,
++    "--stage", $Stage,
++    "--seed", $Seed,
++    "--split-seed", $SplitSeed,
++    "--steps", $Steps,
++    "--min-steps", $MinSteps,
++    "--convergence-check-every", $ConvergenceCheckEvery,
++    "--convergence-patience", $ConvergencePatience,
++    "--conv-loss-rel", $ConvLossRel,
++    "--conv-tau-rms", $ConvTauRms,
++    "--conv-drive-rms", $ConvDriveRms,
++    "--conv-function-rms", $ConvFunctionRms,
++    "--checkpoint-every", $CheckpointEvery,
++    "--lr-tau", $LrTau,
++    "--lr-drive", $LrDrive,
++    "--lr-rbf", $LrRbf,
++    "--lr-schedule", $LrSchedule,
++    "--lbfgs-steps", $LbfgsSteps,
++    "--parity-tol", $ParityTol,
++    "--device", $Device,
++    "--output", $Output
++)
++
++if ($Overwrite) {
++    $pythonArgs += "--overwrite"
++}
++
++Write-Host "D14 convergence-controlled run"
++Write-Host "  seed: $Seed"
++Write-Host "  output: $Output"
++Write-Host "  log: $log"
++Write-Host "  Adam range: $MinSteps-$Steps"
++Write-Host "  convergence check: every $ConvergenceCheckEvery, patience $ConvergencePatience"
++Write-Host
++
++& python @pythonArgs 2>&1 | Tee-Object -FilePath $log
++
++if ($LASTEXITCODE -ne 0) {
++    throw "D14 runner exited with code $LASTEXITCODE. See $log"
++}

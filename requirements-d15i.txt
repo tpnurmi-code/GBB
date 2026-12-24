@@ -1,0 +1,7 @@
+numpy
+scipy>=1.12
+nibabel
+SimpleITK
+scikit-learn
+matplotlib
+pytest

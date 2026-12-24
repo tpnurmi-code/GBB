@@ -1,0 +1,266 @@
+diff --git a/gbb/scripts/d14_anneal.py b/gbb/scripts/d14_anneal.py
+new file mode 100644
+index 0000000..081081c
+--- /dev/null
++++ b/gbb/scripts/d14_anneal.py
+@@ -0,0 +1,42 @@
++"""Training-only D14 scheduler. No evaluation data or ground truth."""
++from math import isfinite
++
++
++class Anneal:
++    def __init__(self, patience, tolerance, target=None):
++        if patience < 1 or not 0 < tolerance < 1:
++            raise ValueError("Require positive patience and loss tolerance in (0,1)")
++        if target is not None and not (isfinite(target) and target > 0):
++            raise ValueError("Loss target must be finite and positive")
++        self.patience = patience
++        self.tolerance = tolerance
++        self.target = target
++        self.streak = 0
++        self.start = None
++        self.reference = None
++        self.reason = None
++
++    def check(self, step, ready, loss, best):
++        if not (isfinite(loss) and isfinite(best)):
++            raise FloatingPointError("Nonfinite Adam loss")
++        if self.start is None:
++            self.streak = self.streak + 1 if ready else 0
++            if self.streak == 2:
++                self.start = step + 1
++                self.reference = best
++                self.streak = 0
++            return False
++
++        # Accumulate small improvements until they exceed the tolerance.
++        reached = self.target is not None and loss <= self.target
++        improved = best < self.reference * (1 - self.tolerance)
++        if improved or not ready:
++            self.reference = best
++        if self.target is None:
++            valid = ready and not improved
++        else:
++            valid = ready and reached
++        self.streak = self.streak + 1 if valid else 0
++        if self.streak >= self.patience:
++            self.reason = "loss_target" if self.target is not None else "best_plateau"
++        return valid
+diff --git a/gbb/scripts/d14_joint_recovery.py b/gbb/scripts/d14_joint_recovery.py
+index 920f8d4..489eb8c 100644
+--- a/gbb/scripts/d14_joint_recovery.py
++++ b/gbb/scripts/d14_joint_recovery.py
+@@ -3,6 +3,7 @@
+ from __future__ import annotations
+ 
+ import argparse
++import math
+ import json
+ from dataclasses import asdict
+ from pathlib import Path
+@@ -10,6 +11,7 @@ from pathlib import Path
+ import numpy as np
+ import torch
+ 
++from gbb.scripts.d14_anneal import Anneal
+ from gbb.analysis.d13_rbf_metrics import (
+     d13_metrics,
+     functions_from_coefficients,
+@@ -237,6 +239,11 @@ def parse_args():
+         action="store_true",
+     )
+ 
++    parser.add_argument("--adaptive-stop", action="store_true",
++                        help="Anneal once, then stop on stable mechanisms and best-loss plateau.")
++    parser.add_argument("--loss-target", type=float, default=None,
++                        help="With --adaptive-stop require sustained normalized training MSE "
++                             "at or below this value instead of a plateau.")
+     return parser.parse_args()
+ 
+ 
+@@ -733,6 +740,15 @@ def main() -> None:
+         args.min_steps is not None
+     )
+ 
++    controller = None
++    if args.adaptive_stop:
++        if not convergence_enabled or args.lr_schedule != "d14_late_piecewise":
++            raise ValueError("--adaptive-stop needs --min-steps and d14_late_piecewise")
++        controller = Anneal(args.convergence_patience, args.conv_loss_rel, args.loss_target)
++        print("Adaptive stop enabled. Normalized loss target:", args.loss_target)
++    elif args.loss_target is not None:
++        raise ValueError("--loss-target requires --adaptive-stop")
++
+     if convergence_enabled:
+         if args.min_steps <= 0:
+             raise ValueError(
+@@ -1477,6 +1493,13 @@ def main() -> None:
+             base_lrs=base_lrs,
+         )
+ 
++        if controller and controller.start is not None:
++            lr_phase = "adaptive_fine"
++            lr_multiplier *= 0.2
++            for group in optimizer.param_groups:
++                group["lr"] *= 0.2  # base schedule is reapplied every step
++                current_lrs[group["name"]] = group["lr"]
++
+         if lr_phase != previous_lr_phase:
+             print()
+             print(
+@@ -1520,6 +1543,8 @@ def main() -> None:
+             loss.item()
+         )
+ 
++        if controller and not math.isfinite(current_loss):
++            raise FloatingPointError(f"Nonfinite Adam loss at {step}")
+         # Store the state that actually produced current_loss.
+         if current_loss < best_loss:
+             best_loss = current_loss
+@@ -1628,6 +1653,18 @@ def main() -> None:
+                 step > args.min_steps
+             )
+ 
++            if controller:
++                ready = bool(
++                    eligible_for_stopping and step > D14_LATE_LR_MILESTONE_2
++                    and diagnostics is not None
++                    and diagnostics["tau_rms_change"] < args.conv_tau_rms
++                    and diagnostics["drive_rms_change"] < args.conv_drive_rms
++                    and diagnostics["function_rms_change"] < args.conv_function_rms
++                )
++                stable = controller.check(step, ready, check_loss, best_loss)
++                print(f"ADAPT step={step} ready={ready} best={best_loss:.8e} "
++                      f"drop={controller.start} streak={controller.streak}")
++
+             if eligible_for_stopping:
+                 if stable:
+                     stable_checks += 1
+@@ -1664,6 +1701,11 @@ def main() -> None:
+                     diagnostics
+                 )
+ 
++            if controller:
++                history_entry.update(mechanisms_ready=ready, best_loss=float(best_loss),
++                                     best_step=int(best_adam_step), anneal_step=controller.start,
++                                     lr_multiplier=float(lr_multiplier), reference=controller.reference,
++                                     loss_target=controller.target, rule=controller.reason)
+             convergence_history.append(
+                 history_entry
+             )
+@@ -1702,7 +1744,7 @@ def main() -> None:
+                 and stable_checks
+                 >= args.convergence_patience
+             ):
+-                stop_reason = "converged"
++                stop_reason = controller.reason if controller else "converged"
+                 should_stop = True
+ 
+         if (
+@@ -1819,13 +1861,13 @@ def main() -> None:
+             print()
+             print(
+                 "D14 Adam early stop: "
+-                f"ground-truth-blind convergence "
++                f"{stop_reason} "
+                 f"at step {step}."
+             )
+             break
+ 
+     # Preserve the actual stable state if convergence selected the stop.
+-    # Fixed-budget and max-budget stops retain historical best-loss selection.
++    # Adaptive and budget stops use the best training state before L-BFGS.
+     if stop_reason == "converged":
+         selected_adam_step = actual_adam_steps
+     else:
+@@ -1837,6 +1879,8 @@ def main() -> None:
+         diagonal,
+     )
+ 
++    if controller:
++        print("Selected Adam step:", selected_adam_step)
+     print(
+         "Best Adam normalized loss:",
+         best_loss,
+@@ -2267,6 +2311,9 @@ def main() -> None:
+                 stop_reason,
+             "best_adam_step": int(best_adam_step),
+             "selected_adam_step": int(selected_adam_step),
++            "adaptive_stop": args.adaptive_stop,
++            "loss_target": args.loss_target,
++            "anneal_step": controller.start if controller else None,
+             "converged_step": (
+                 int(actual_adam_steps) if stop_reason == "converged" else None
+             ),
+diff --git a/run_d14_convergence.ps1 b/run_d14_convergence.ps1
+index e73d482..06ba23b 100644
+--- a/run_d14_convergence.ps1
++++ b/run_d14_convergence.ps1
+@@ -34,6 +34,8 @@ param(
+     [double]$ParityTol = 0.0000005,
+     [string]$Device = "cuda",
+ 
++    [switch]$AdaptiveStop,
++    [double]$LossTarget,
+     [switch]$Overwrite
+ )
+ 
+@@ -69,6 +71,11 @@ $pythonArgs = @(
+     "--output", $Output
+ )
+ 
++if ($AdaptiveStop) { $pythonArgs += "--adaptive-stop" }
++if ($PSBoundParameters.ContainsKey("LossTarget")) {
++    $pythonArgs += @("--loss-target", $LossTarget.ToString("R", [Globalization.CultureInfo]::InvariantCulture))
++}
++
+ if ($Overwrite) {
+     $pythonArgs += "--overwrite"
+ }
+diff --git a/tests/test_d14_anneal.py b/tests/test_d14_anneal.py
+new file mode 100644
+index 0000000..e52487a
+--- /dev/null
++++ b/tests/test_d14_anneal.py
+@@ -0,0 +1,41 @@
++import unittest
++
++from gbb.scripts.d14_anneal import Anneal
++
++
++class TestAnneal(unittest.TestCase):
++    def controller(self, target=None):
++        c = Anneal(3, 0.005, target)
++        for step in (5500, 6000):
++            self.assertFalse(c.check(step, True, 1, 1))
++        self.assertEqual(c.start, 6001)
++        return c
++
++    def test_plateau(self):
++        c = self.controller()
++        for step in (6500, 7000, 7500):
++            self.assertTrue(c.check(step, True, 2, 1))
++        self.assertEqual(c.reason, "best_plateau")
++        self.assertEqual(c.start, 6001)
++
++    def test_cumulative_progress(self):
++        c = self.controller()
++        self.assertTrue(c.check(6500, True, 1, .997))
++        self.assertFalse(c.check(7000, True, 1, .994))
++        self.assertEqual(c.streak, 0)
++
++    def test_target_needs_sustained_loss_and_stability(self):
++        c = self.controller(.1)
++        for step, ready, loss in [(6500, True, .09), (7000, True, .11),
++                                  (7500, True, .09), (8000, False, .09)]:
++            c.check(step, ready, loss, .09)
++        self.assertEqual(c.streak, 0)
++        for step in (8500, 9000, 9500):
++            c.check(step, True, .1, .09)
++        self.assertEqual(c.reason, "loss_target")
++
++    def test_invalid(self):
++        with self.assertRaises(ValueError):
++            self.controller(-1)
++        with self.assertRaises(FloatingPointError):
++            self.controller().check(6500, True, float("nan"), 1)

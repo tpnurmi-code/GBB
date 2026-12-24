@@ -135,3 +135,6 @@ temp/
 
 *.before-*
 *.bak
+# Development source backups
+*.before_*
+*.d12c_backup

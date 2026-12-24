@@ -1,0 +1,143 @@
+--- a/gbb/scripts/d14_joint_recovery.py
++++ b/gbb/scripts/d14_joint_recovery.py
+@@ -27,7 +27,7 @@
+ )
+ 
+ 
+-PATCH_MARKER = "D14_CONVERGENCE_CONTROL_V1"
++PATCH_MARKER = "D14_CONVERGENCE_CONTROL_V2"
+ 
+ # D14 optimization protocol selected after the latent seed-1
+ # constant-LR pilot showed late Adam instability.
+@@ -53,7 +53,10 @@
+ D14_CONV_TAU_RMS = 5e-4
+ D14_CONV_DRIVE_RMS = 5e-5
+ D14_CONV_FUNCTION_RMS = 5e-5
+-D14_CHECKPOINT_EVERY = 500
++D14_CHECKPOINT_EVERY = 0
++D14_CONV_GRID_MIN = -0.85
++D14_CONV_GRID_MAX = 0.85
++D14_CONV_GRID_POINTS = 221
+ 
+ 
+ def parse_args():
+@@ -748,6 +751,12 @@
+                 "--convergence-patience must be positive."
+             )
+ 
++        if args.min_steps % args.convergence_check_every != 0:
++            raise ValueError("--min-steps must align with the check interval.")
++        if (args.min_steps + args.convergence_patience * args.convergence_check_every
++                > args.steps):
++            raise ValueError("Insufficient budget for the convergence patience window.")
++
+         convergence_thresholds = {
+             "loss_relative": float(
+                 args.conv_loss_rel
+@@ -1118,6 +1127,16 @@
+         raise RuntimeError(
+             "Explicit RBF graph missing."
+         )
++
++    # Separate model-side convergence basis from generator-side scoring.
++    conv_centers = model.explicit_rbf_graph.centers.detach().cpu().numpy().copy()
++    conv_sigma = float(model.explicit_rbf_graph.sigma)
++    conv_grid = np.linspace(D14_CONV_GRID_MIN, D14_CONV_GRID_MAX,
++                            D14_CONV_GRID_POINTS, dtype=np.float64)
++    if conv_centers.shape != centers_np.shape or not np.allclose(
++        conv_centers, centers_np, rtol=0.0, atol=1e-7
++    ):
++        raise RuntimeError("D14 configuration preflight: RBF centers differ.")
+ 
+     tau_raw = model.cfc.node_tau_raw
+     drive_raw = model.cfc.node_drive_raw
+@@ -1415,6 +1434,7 @@
+         )
+ 
+     best_loss = float("inf")
++    best_adam_step = 0
+     best_state = joint_state(
+         tau_raw,
+         drive_raw,
+@@ -1503,6 +1523,7 @@
+         # Store the state that actually produced current_loss.
+         if current_loss < best_loss:
+             best_loss = current_loss
++            best_adam_step = step - 1
+             best_state = joint_state(
+                 tau_raw,
+                 drive_raw,
+@@ -1553,6 +1574,7 @@
+             # this loss corresponds to the state *after* optimizer.step().
+             if check_loss < best_loss:
+                 best_loss = check_loss
++                best_adam_step = step
+                 best_state = joint_state(
+                     tau_raw,
+                     drive_raw,
+@@ -1561,9 +1583,9 @@
+ 
+             snapshot = convergence_snapshot(
+                 model,
+-                eval_grid_np,
+-                centers_np,
+-                sigma,
++                conv_grid,
++                conv_centers,
++                conv_sigma,
+             )
+ 
+             diagnostics = None
+@@ -1723,6 +1745,7 @@
+                     optimizer.state_dict()
+                 ),
+                 "best_loss": float(best_loss),
++                "best_adam_step": int(best_adam_step),
+                 "best_state": _cpu_joint_state(
+                     best_state
+                 ),
+@@ -1801,12 +1824,13 @@
+             )
+             break
+ 
+-    restore_joint_state(
+-        best_state,
+-        tau_raw,
+-        drive_raw,
+-        rbf_raw,
+-    )
++    # Preserve the actual stable state if convergence selected the stop.
++    # Fixed-budget and max-budget stops retain historical best-loss selection.
++    if stop_reason == "converged":
++        selected_adam_step = actual_adam_steps
++    else:
++        restore_joint_state(best_state, tau_raw, drive_raw, rbf_raw)
++        selected_adam_step = best_adam_step
+     project_joint_parameters(
+         drive_raw,
+         rbf_raw,
+@@ -1927,7 +1951,7 @@
+         if after_loss > before_loss:
+             print(
+                 "LBFGS worsened loss; "
+-                "restoring best Adam state."
++                "restoring selected Adam state."
+             )
+             restore_joint_state(
+                 before_lbfgs,
+@@ -2241,6 +2265,15 @@
+                 ),
+             "stop_reason":
+                 stop_reason,
++            "best_adam_step": int(best_adam_step),
++            "selected_adam_step": int(selected_adam_step),
++            "converged_step": (
++                int(actual_adam_steps) if stop_reason == "converged" else None
++            ),
++            "convergence_grid": (
++                [D14_CONV_GRID_MIN, D14_CONV_GRID_MAX, D14_CONV_GRID_POINTS]
++                if convergence_enabled else None
++            ),
+             "convergence_enabled":
+                 bool(convergence_enabled),
+             "convergence_check_every":
